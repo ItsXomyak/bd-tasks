@@ -1,0 +1,74 @@
+Запуск: docker compose up -d
+Вход:   docker compose exec db psql -U postgres -d university
+(setup.sql при первом старте создал таблицы, роли, привилегии и RLS — задание 3;
+ параметры журналирования задания 9 заданы в compose через command: -c log_connections=on ...)
+
+
+==================== ЗАДАНИЕ 3. РОЛИ И ПРИВИЛЕГИИ ====================
+
+CREATE ROLE student_role;  CREATE ROLE teacher_role;  CREATE ROLE accountant_role;  CREATE ROLE auditor_role;
+CREATE ROLE student_user LOGIN PASSWORD 'Student_123';
+CREATE ROLE teacher_user LOGIN PASSWORD 'Teacher_123';
+CREATE ROLE accountant_user LOGIN PASSWORD 'Accountant_123';
+CREATE ROLE auditor_user LOGIN PASSWORD 'Auditor_123';
+GRANT student_role TO student_user;  GRANT teacher_role TO teacher_user;
+GRANT accountant_role TO accountant_user;  GRANT auditor_role TO auditor_user;
+GRANT USAGE ON SCHEMA public TO student_role, teacher_role, accountant_role, auditor_role;
+
+GRANT SELECT ON students, grades TO student_role;
+GRANT SELECT (id, full_name, group_name) ON students TO teacher_role;   -- без phone/email
+GRANT SELECT, INSERT, UPDATE ON grades TO teacher_role;
+GRANT USAGE ON SEQUENCE grades_id_seq TO teacher_role;
+GRANT SELECT, INSERT, UPDATE ON payments TO accountant_role;
+GRANT USAGE ON SEQUENCE payments_id_seq TO accountant_role;
+GRANT SELECT ON students, teachers, grades, payments TO auditor_role;
+GRANT SELECT (id, username, role) ON users TO auditor_role;             -- без password_hash
+
+-- RLS (доп. задание): преподаватель видит только свои группы
+CREATE ROLE teacher01 LOGIN PASSWORD 'Teacher01_123' IN ROLE teacher_role;
+CREATE ROLE teacher02 LOGIN PASSWORD 'Teacher02_123' IN ROLE teacher_role;
+ALTER TABLE students ENABLE ROW LEVEL SECURITY;
+CREATE POLICY teacher_own_groups ON students FOR SELECT TO teacher_role
+    USING (group_name IN (SELECT group_name FROM teacher_groups WHERE teacher_username = current_user));
+ALTER TABLE grades ENABLE ROW LEVEL SECURITY;
+CREATE POLICY teacher_own_grades ON grades FOR ALL TO teacher_role
+    USING (teacher_username = current_user) WITH CHECK (teacher_username = current_user);
+
+-- проверка
+SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolcanlogin FROM pg_roles ORDER BY rolname;
+SELECT has_table_privilege('student_user', 'students', 'SELECT') AS can_read_students;   -- t
+SELECT has_table_privilege('teacher_user', 'payments', 'SELECT');                        -- f
+\dp students
+
+SET ROLE teacher01;
+SELECT * FROM students;                          -- ERROR: permission denied for table students (нет прав на phone, email)
+SELECT id, full_name, group_name FROM students;  -- 2 строки, только IT-101
+SELECT * FROM grades;                            -- только teacher_username = teacher01
+INSERT INTO grades (student_id, subject, grade, teacher_username) VALUES (2, 'Базы данных', 5, 'teacher02');
+                                                 -- ERROR: new row violates row-level security policy for table "grades"
+SELECT * FROM payments;                          -- ERROR: permission denied for table payments
+RESET ROLE;
+
+SET ROLE auditor_user;
+SELECT id, username, role FROM users;            -- OK
+SELECT * FROM users;                             -- ERROR: permission denied (password_hash закрыт)
+DELETE FROM payments;                            -- ERROR: permission denied for table payments
+RESET ROLE;
+
+
+==================== ЗАДАНИЕ 9. ЖУРНАЛИРОВАНИЕ ====================
+
+-- postgresql.conf / command в compose:
+--   log_connections = on
+--   log_disconnections = on
+--   log_statement = 'mod'
+--   log_line_prefix = '%m [%p] user=%u db=%d host=%h '
+--   (logging_collector = off: в Docker лог идёт в stdout, читается docker compose logs)
+SHOW log_connections;  SHOW log_disconnections;  SHOW log_statement;  SHOW log_line_prefix;
+
+SELECT usename, datname, client_addr, state, COUNT(*) AS connection_count
+FROM pg_stat_activity
+GROUP BY usename, datname, client_addr, state
+ORDER BY connection_count DESC;
+
+UPDATE payments SET amount = amount WHERE id = 1;       -- попадёт в журнал как statement: UPDATE ...

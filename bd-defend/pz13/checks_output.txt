@@ -1,0 +1,174 @@
+==== ЗАДАНИЕ 3. Роли ====
+     rolname     | rolsuper | rolcreatedb | rolcreaterole | rolcanlogin 
+-----------------+----------+-------------+---------------+-------------
+ accountant_role | f        | f           | f             | f
+ accountant_user | f        | f           | f             | t
+ auditor_role    | f        | f           | f             | f
+ auditor_user    | f        | f           | f             | t
+ postgres        | t        | t           | t             | t
+ student_role    | f        | f           | f             | f
+ student_user    | f        | f           | f             | t
+ teacher01       | f        | f           | f             | t
+ teacher02       | f        | f           | f             | t
+ teacher_role    | f        | f           | f             | f
+ teacher_user    | f        | f           | f             | t
+(11 rows)
+
+==== Проверка привилегий has_table_privilege ====
+ student_read_students | student_insert_grades | teacher_update_grades | teacher_read_payments | accountant_update_payments | accountant_read_grades | auditor_read_payments | auditor_delete_payments 
+-----------------------+-----------------------+-----------------------+-----------------------+----------------------------+------------------------+-----------------------+-------------------------
+ t                     | f                     | t                     | f                     | t                          | f                      | t                     | f
+(1 row)
+
+==== Привилегии по таблицам ====
+                                                                  Access privileges
+ Schema |   Name   | Type  |     Access privileges     |      Column privileges       |                           Policies                           
+--------+----------+-------+---------------------------+------------------------------+--------------------------------------------------------------
+ public | students | table | postgres=arwdDxt/postgres+| id:                         +| teacher_own_groups (r):                                     +
+        |          |       | student_role=r/postgres  +|   teacher_role=r/postgres   +|   (u): (group_name IN ( SELECT teacher_groups.group_name    +
+        |          |       | auditor_role=r/postgres   |   accountant_role=r/postgres+|    FROM teacher_groups                                      +
+        |          |       |                           | full_name:                  +|   WHERE (teacher_groups.teacher_username = CURRENT_USER)))  +
+        |          |       |                           |   teacher_role=r/postgres   +|   to: teacher_role                                          +
+        |          |       |                           |   accountant_role=r/postgres+| student_self (r):                                           +
+        |          |       |                           | group_name:                 +|   (u): (email = ((CURRENT_USER)::text || '@mail.com'::text))+
+        |          |       |                           |   teacher_role=r/postgres   +|   to: student_role                                          +
+        |          |       |                           |   accountant_role=r/postgres | others_all (r):                                             +
+        |          |       |                           |                              |   (u): true                                                 +
+        |          |       |                           |                              |   to: accountant_role, auditor_role
+(1 row)
+
+                                                 Access privileges
+ Schema |  Name  | Type  |     Access privileges     | Column privileges |                 Policies                 
+--------+--------+-------+---------------------------+-------------------+------------------------------------------
+ public | grades | table | postgres=arwdDxt/postgres+|                   | teacher_own_grades:                     +
+        |        |       | student_role=r/postgres  +|                   |   (u): (teacher_username = CURRENT_USER)+
+        |        |       | teacher_role=arw/postgres+|                   |   (c): (teacher_username = CURRENT_USER)+
+        |        |       | auditor_role=r/postgres   |                   |   to: teacher_role                      +
+        |        |       |                           |                   | grades_readers (r):                     +
+        |        |       |                           |                   |   (u): true                             +
+        |        |       |                           |                   |   to: auditor_role, student_role
+(1 row)
+
+                                    Access privileges
+ Schema |   Name   | Type  |      Access privileges       | Column privileges | Policies 
+--------+----------+-------+------------------------------+-------------------+----------
+ public | payments | table | postgres=arwdDxt/postgres   +|                   | 
+        |          |       | accountant_role=arw/postgres+|                   | 
+        |          |       | auditor_role=r/postgres      |                   | 
+(1 row)
+
+                                 Access privileges
+ Schema | Name  | Type  | Access privileges |     Column privileges     | Policies 
+--------+-------+-------+-------------------+---------------------------+----------
+ public | users | table |                   | id:                      +| 
+        |       |       |                   |   auditor_role=r/postgres+| 
+        |       |       |                   | username:                +| 
+        |       |       |                   |   auditor_role=r/postgres+| 
+        |       |       |                   | role:                    +| 
+        |       |       |                   |   auditor_role=r/postgres | 
+(1 row)
+
+==== Преподаватель: вся таблица students запрещена (столбцы phone/email) ====
+SET
+psql:/checks.sql:23: ERROR:  permission denied for table students
+==== Преподаватель: только ФИО и группа, RLS только своя группа IT-101 ====
+ id |   full_name   | group_name 
+----+---------------+------------
+  1 | Иванов Иван   | IT-101
+  3 | Сидорова Анна | IT-101
+(2 rows)
+
+==== Преподаватель: свои оценки ====
+ id | student_id |   subject   | grade | teacher_username 
+----+------------+-------------+-------+------------------
+  1 |          1 | Базы данных |     5 | teacher01
+  3 |          3 | Защита БД   |     5 | teacher01
+(2 rows)
+
+==== Преподаватель: попытка поставить оценку от чужого имени ====
+==== Преподаватель: payments запрещена ====
+psql:/checks.sql:29: ERROR:  new row violates row-level security policy for table "grades"
+psql:/checks.sql:31: ERROR:  permission denied for table payments
+RESET
+==== teacher02: группы IT-102, IT-103 ====
+SET
+ id |  full_name  | group_name 
+----+-------------+------------
+  2 | Петров Петр | IT-102
+  4 | Ким Алексей | IT-103
+(2 rows)
+
+RESET
+==== Студент: SELECT разрешён, но RLS не даёт чужих строк (student_user не сопоставлен) ====
+SET
+ id | full_name | group_name | phone | email 
+----+-----------+------------+-------+-------
+(0 rows)
+
+RESET
+==== Бухгалтер: payments да, grades нет ====
+SET
+ id | student_id |  amount   |  paid_at   
+----+------------+-----------+------------
+  1 |          1 | 450000.00 | 2026-09-01
+  2 |          2 | 450000.00 | 2026-09-03
+  3 |          3 | 300000.00 | 2026-09-05
+(3 rows)
+
+psql:/checks.sql:47: ERROR:  permission denied for table grades
+RESET
+==== Аудитор: читает всё, хэши паролей недоступны ====
+SET
+ id | username  |  role   
+----+-----------+---------
+  1 | teacher01 | teacher
+  2 | student01 | student
+(2 rows)
+
+psql:/checks.sql:53: ERROR:  permission denied for table users
+psql:/checks.sql:54: ERROR:  permission denied for table payments
+RESET
+==== ЗАДАНИЕ 9. Параметры журналирования ====
+ logging_collector 
+-------------------
+ off
+(1 row)
+
+ log_connections 
+-----------------
+ on
+(1 row)
+
+ log_disconnections 
+--------------------
+ on
+(1 row)
+
+ log_statement 
+---------------
+ mod
+(1 row)
+
+        log_line_prefix         
+--------------------------------
+ %m [%p] user=%u db=%d host=%h 
+(1 row)
+
+==== Текущие подключения ====
+ usename  |  datname   | client_addr | state  | connection_count 
+----------+------------+-------------+--------+------------------
+          |            |             |        |                4
+ postgres |            |             |        |                1
+ postgres | university |             | active |                1
+(3 rows)
+
+==== Тестовое изменение данных для журнала (log_statement=mod) ====
+UPDATE 1
+pz13  | 2026-11-27 10:01:05.539 UTC [61] user=postgres db=university host=[local] LOG:  statement: CREATE POLICY grades_readers ON grades
+pz13  | 2026-11-27 10:01:05.540 UTC [61] user=postgres db=university host=[local] LOG:  disconnection: session time: 0:00:00.145 user=postgres database=university host=[local]
+pz13  | 2026-11-27 10:01:06.317 UTC [76] user=[unknown] db=[unknown] host=[local] LOG:  connection received: host=[local]
+pz13  | 2026-11-27 10:01:06.318 UTC [76] user=postgres db=university host=[local] LOG:  connection authorized: user=postgres database=university application_name=psql
+pz13  | 2026-11-27 10:01:06.332 UTC [76] user=postgres db=university host=[local] LOG:  statement: INSERT INTO grades (student_id, subject, grade, teacher_username) VALUES (2, 'Базы данных', 5, 'teacher02');
+pz13  | 2026-11-27 10:01:06.335 UTC [76] user=postgres db=university host=[local] LOG:  statement: DELETE FROM payments;
+pz13  | 2026-11-27 10:01:06.337 UTC [76] user=postgres db=university host=[local] LOG:  statement: UPDATE payments SET amount = amount WHERE id = 1;
+pz13  | 2026-11-27 10:01:06.338 UTC [76] user=postgres db=university host=[local] LOG:  disconnection: session time: 0:00:00.020 user=postgres database=university host=[local]

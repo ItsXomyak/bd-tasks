@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:16
+    container_name: pz13
+    environment:
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: university
+    ports:
+      - "54333:5432"
+    # Задание 9: базовое журналирование
+    command: >
+      postgres
+      -c logging_collector=off
+      -c log_connections=on
+      -c log_disconnections=on
+      -c log_statement=mod
+      -c log_line_prefix='%m [%p] user=%u db=%d host=%h '
+    volumes:
+      - ./setup.sql:/docker-entrypoint-initdb.d/setup.sql:ro
+      - ./checks.sql:/checks.sql:ro
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
